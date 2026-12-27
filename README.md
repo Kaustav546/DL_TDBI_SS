@@ -97,41 +97,6 @@ then slower).
 - Python 3.10.11, PyTorch 2.5.1 (CUDA 12.1), NumPy 2.2.6, SciPy 1.15.3, h5py 3.16.0, PyYAML 6.0.3
 - Execution mode: CUDA GPU for EFDO (checked on an NVIDIA RTX 4000 SFF Ada), Python running inside MATLAB
 
-
-
-## Hardware Requirements
-
-An NVIDIA GPU is strongly recommended for the DLS. Without one, use
-the FD solver (`CData.DL_based_FWD = false` in `GetDefaultParameters.m`), which
-was faster than EFDO on the CPU in the test below and needs no Python.
-
-**Test machine:** Intel Core i9-14900K (24 cores, 32 threads), 64 GB RAM, NVIDIA
-RTX 4000 SFF Ada (20 GB, driver 528.89), Windows 11, MATLAB R2025b and the Python
-environment listed above.
-
-**Measured with `Bayesian_Run.m`** on the synthetic example (64 sites, 32
-periods, one chain at T = 1):
-
-| Forward solver | Time per iteration | Estimated time, 30,000 iterations | Peak RAM (MATLAB incl. Python) |
-|---|---|---|---|
-| EFDO, GPU | 0.033 s | 17 minutes | 6.3 GB |
-| FD, CPU | 0.77 s | 6.4 hours | 0.7 GB |
-| EFDO, CPU only | 3.4 s | 28 hours | not measured |
-
-- The test runs were short: 600 iterations (GPU), 200 (CPU only) and 80 (FD).
-  The full-run times are extrapolations to the default 300 steps of 100
-  iterations, not timed runs.
-- One iteration can need more than one forward computation (delayed rejection).
-- Chains run one after another, so the time grows in proportion to the number of
-  chains.
-- PyTorch reserved at most 0.65 GB of GPU memory, so a much smaller GPU than the
-  one tested should be enough (not tested).
-- From the RAM figures, 16 GB should be enough (not tested).
-
-[Authors: add the hardware and run times used for the paper.]
-
-The figure scripts each run in less than a minute on a standard computer.
-
 ## Input Data
 
 **Synthetic** (64 sites, -126 to 126 km, 32 periods from 0.042 to 1820 s, TE and TM impedances), in `Data_Upload/Synthetic`:
