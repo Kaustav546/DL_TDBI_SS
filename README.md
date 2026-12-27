@@ -22,7 +22,7 @@ This code removes that bottleneck by replacing the FD forward solver with a deep
 ## Code Availability
 
 - **Code name:** `2D_DL_Bayesian`
-- **Repository:** <https://github.com/[user]/[repo]>
+- **Repository:** <https://github.com/Kaustav546/DL_TDBI_SS.git>
 - **Programming language:** MATLAB (inversion, processing, figures); Python/PyTorch (DLS)
 - **License:** [Licence]
 - **Main purpose:** Reproduce the synthetic 4-block and COPROD2 inversion results and Figures 9 to 21 of the manuscript.
