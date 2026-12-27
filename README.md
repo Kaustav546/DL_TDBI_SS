@@ -24,7 +24,7 @@ This code removes that bottleneck by replacing the FD forward solver with a deep
 - **Code name:** `2D_DL_Bayesian`
 - **Repository:** <https://github.com/Kaustav546/DL_TDBI_SS.git>
 - **Programming language:** MATLAB (inversion, processing, figures); Python/PyTorch (DLS)
-- **License:** [Licence]
+- **License:** HMCMT is freely available under the MIT License. For more details, please refer to the <https://github.com/Kaustav546/DL_TDBI_SS/blob/main/LICENSE>.
 - **Main purpose:** Reproduce the synthetic 4-block and COPROD2 inversion results and Figures 9 to 21 of the manuscript.
 - **Workflow included:** Yes. The released code includes model and synthetic-data generation, the trans-dimensional MCMC sampler with parallel tempering, the DLS and the FD solver, static-shift sampling, chain processing, posterior statistics and the figure scripts.
 
