@@ -128,7 +128,7 @@ shift).
 ### Step 1: Get the code
 
 ```bash
-git clone https://github.com/[user]/[repo].git
+https://github.com/Kaustav546/DL_TDBI_SS.git
 ```
 
 Or download and unzip the archive. Keep the folders side by side.
