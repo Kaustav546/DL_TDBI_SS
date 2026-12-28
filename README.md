@@ -1,4 +1,4 @@
-# 2D_DL_Bayesian
+# 2D_MT_DL_TDBI
 
 **Code for:** *Transdimensional Bayesian inversion of 2D Magnetotelluric
 data with Static Shift using Deep Learning based surrogate
