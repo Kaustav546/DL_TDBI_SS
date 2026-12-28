@@ -103,10 +103,9 @@ then slower).
 |---|---|
 | `DL_model_4_blk.dat` | True 4-block model |
 | `4_block_data_Z_64_stat.dat` | Its response with 3 % noise. It has **no** static shift, despite the name |
-| `DL_model_4_blk.mat` | `c_elements` (64 x 4): true static-shift factors on the impedance, column 1 TE, column 4 TM |
+| `DL_model_revised.dat` | Initial Model
+| `DL_model_4_blk.dat` | `c_elements**` (64 x 4): true static-shift factors on the impedance, column 1 TE, column 4 TM |
 | `Model_MT_059.dat`, `MT_Data_Model_059.dat` | ModEM (deterministic) model and its response |
-
-The static-shifted data (`4_block_data_Z_64_stat_Stat.dat`) are not supplied.
 
 **COPROD2** (23 sites, 32 periods, TE and TM impedances), in `Data_Upload/COPROD2`:
 
@@ -115,8 +114,6 @@ The static-shifted data (`4_block_data_Z_64_stat_Stat.dat`) are not supplied.
 | `C_NLCG_059.rho` | ModEM (deterministic) model |
 | `factors_computed.mat` | `stat_factor` (site x TE/TM): log10 factors on apparent resistivity; half of it applies to the impedance |
 | `site_names.mat` | Site names and positions |
-
-The COPROD2 data files used in the inversions are not supplied; their names are in `CData.data_mt`. File formats are described in the manual (section "Input files").
 
 ## Running an Inversion
 
@@ -159,7 +156,7 @@ copy the files into `Inversion_Code` and edit these lines:
 ```matlab
 folder_name      = '4_block_data_Z_64_stat';      % folder for a copy of the chains
 CData.data_mt    = '4_block_data_Z_64_stat.dat';  % MT data file
-CData.model_file = 'DL_model_revised.dat';        % mesh and starting model
+CData.model_file = 'DL_model_revised.dat';        % Initial model
 ```
 
 EFDO predicts at 64 sites (y = -126 to 126 km, every 4 km) and 32 periods
@@ -189,8 +186,7 @@ cd Inversion_Code
 Bayesian_Run
 ```
 
-With EFDO, the command window shows `loading EFDO network`, then `Using GPU`
-(or `Using CPU`), then `MCMC Procedure Starts`. Each step prints the acceptance
+With EFDO, the command window shows `loading EFDO network`, then `MCMC Procedure Starts`. Each step prints the acceptance
 ratio, nRMS and number of cells of every chain.
 
 The run writes:
@@ -204,7 +200,7 @@ The run writes:
 
 - To stop a run, press `Ctrl+C` in MATLAB.
 - To resume, run `Bayesian_Run` again. It continues from the chain files in `Inversion_Code`, that is, from the last saved step. To extend a finished run, increase `CData.nsteps` first.
-- To start a new inversion, move the `MT_TD_Chain_*.mat` files out of `Inversion_Code` first. Do this whenever you change the data, the starting model or the sampler settings.
+- To start a new inversion, move the `MT_TD_Chain_*.mat` files out of `Inversion_Code` first. 
 
 ### Step 7: Process and plot the results
 
@@ -219,9 +215,6 @@ P4_plot_distogram            % resistivity probability against depth
 `P0_process_chains` discards the first 20 steps as burn-in
 (`steps_discard`), so the run must be longer than that. Check the convergence
 plot and adjust the burn-in before using the maps.
-
-`P5_compute_model_responses` (optional) computes the responses of posterior
-models.
 
 ## Reproducing the Figures
 
@@ -240,17 +233,8 @@ Start MATLAB in `Data_Upload/Synthetic` (Figures 9 to 18) or `Data_Upload/COPROD
 | 19 | COPROD2 data inversion: original and, static corrected data; ModEM model | `site_names.mat`, `C_NLCG_059.rho`, `processed_data_org.mat`, `processed_data_cor.mat` |
 | 20, 21 | Site-wise SS factor and distribution for the COPROD2 data; histograms and posterior distribution | `dist_processed.mat`, `site_names.mat`, `factors_computed.mat` |
 
-(*) **Not included.** `No_Static_DL/processed_models.mat` and `No_Static_FD/processed_models.mat` are not in this data set, so Figures 11 and 12 do not run as supplied. Figure 11 needs only the settings from that file; run this once in `Synthetic` before `Figure_11`:
-
-```matlab
-load('No_Static_DL\processed_data_DL.mat','CData'); save('No_Static_DL\processed_models.mat','CData')
-```
 
 Other notes:
-
-- `Figure_10.m` writes `4blk_models_S2.jpg` (supplied as `Figure_10.jpg`).
-- Figures 1 to 8 have no script or image in this data set.
-- Fonts and label positions can differ slightly between MATLAB versions.
 - `Read_Data_MT.m`, `ReadModel.m`, `tight_subplot.m` and `slanCM.m` (with `slanCM_Data.mat`) are helper functions of the figure scripts.
 
 ## Output Files
@@ -274,33 +258,9 @@ Other notes:
 
 The EFDO runs have 3 cold chains (T = 1), and 2 hot chains when static shift is sampled; the FD run has 7 cold and 2 hot chains. All settings of a run (prior bounds, temperatures, number of steps, file names) are in its variable `CData`.
 
-**Variables in the `.mat` files:**
-
-| File | Variables |
-|---|---|
-| `processed_data_*`, `processed_NS_SY`, `processed_YS_*` | `models{s}`: maps (y x z) of log10 resistivity; s = 1 mean, 2 median, 3 mode, 4 SD (5 and 6 are not used in the figures) |
-| `vertical_PDF_Sy` | `rho` (2 x depth x 15000): samples of log10 resistivity at y = -40 and +40 km; `posterior_rho` (2 x depth x bin): their probability density |
-| `dist_processed` | `dist_processed` (15000 x site x TE/TM): sampled static shifts, log10 of the factor on the impedance |
-| `Fwd_Response` | `Data_pred.model`: 20 posterior models, one row per cell [y (km), z (km), log10 resistivity]; `Data_pred.MTdata` (20 x site x TE/TM x period): FD responses of 20 of them |
-| all runs | `CData`: settings, grid (`ygrid`, `zgrid`, km) and site information |
-
 **nRMS.** nRMS = sqrt(sum(|residual|^2/error^2)/N) over the complex impedances, with N the number of real values (twice the number of complex values). The errors are standard deviations of the complex value.
 
 **Code version.** These results were produced with an earlier version of the code. The code in `Inversion_Code` has been modified since (among others the sampler and what is stored per iteration), so a new run is not expected to reproduce the results exactly.
-
-## Notes on the Inversion Workflow
-
-The full workflow released here consists of:
-
-1. Building the true and starting models, the site layout and synthetic data (`create_data_model`), or loading field data.
-2. Parametrising the resistivity model with a variable number of cells.
-3. Sampling the posterior with trans-dimensional MCMC and parallel tempering (`Bayesian_Run`).
-4. Computing the forward response of each proposed model with EFDO or the FD solver.
-5. Optionally sampling static-shift factors for TE and TM at each site.
-6. Processing the chains into posterior statistics: mean, median, mode, SD, vertical PDFs, nRMS and static-shift distributions (`P0_process_chains`).
-7. Plotting the results and computing FD responses of posterior models.
-
-The method, all parameters and the file formats are described in `Manual/TransD2D_User_Manual.pdf`.
 
 ## Citation
 
