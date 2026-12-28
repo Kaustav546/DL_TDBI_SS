@@ -147,7 +147,13 @@ Skip this step if you use the FD solver (`CData.DL_based_FWD = false`).
    ```matlab
    pyenv('Version', 'C:\path\to\envs\dl-bayesian\python.exe')
    ```
+5. The trained DLS is supplied in `Inversion_Code`, so no training is needed
+   to run an inversion. To train the EFDO network from scratch (for example,
+   for another site layout or other periods), use the original EFDO
+   repository: <https://github.com/CUG-EMI/EFDO.git>. The training set used
+   for the supplied network is `Inversion_Code/TrainDataSet.mat`.
 
+   
 ### Step 3: Choose the data and starting model
 
 `Inversion_Code/Bayesian_Run.m` is already set for the example. For other data,
