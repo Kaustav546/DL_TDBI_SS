@@ -1,0 +1,1372 @@
+\documentclass[11pt,a4paper]{article}
+
+% ----------------------------------------------------------------------------
+\usepackage[margin=2.3cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\definecolor{codebg}{gray}{0.96}
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{codebg},
+  frame=single, rulecolor=\color{gray!40},
+  columns=fullflexible, keepspaces=true,
+  breaklines=true, showstringspaces=false,
+  xleftmargin=4pt, xrightmargin=4pt
+}
+\lstdefinelanguage{matlabsimple}{
+  morekeywords={function,end,if,else,elseif,for,while,true,false},
+  morecomment=[l]\%, morestring=[b]'
+}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\cdata}[1]{\texttt{CData.#1}}
+\setlength{\parskip}{0.5em}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{2em}   % avoid overfull lines with long code names
+
+\title{\textbf{2D\_DL\_Bayesian}\\[0.3em]
+\large Trans-dimensional Bayesian inversion of 2D magnetotelluric data\\
+with a deep-learning (EFDO) surrogate forward model\\[0.8em]
+\normalsize User manual}
+\date{Version of December 2026}
+\author{}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+% ============================================================================
+\section{Introduction}
+% ============================================================================
+
+\code{2D\_DL\_Bayesian} is the code for the manuscript \emph{Transdimensional
+Bayesian inversion of 2D Magnetotelluric data with Static Shift using Deep
+Learning based surrogate modeling}. It implements a trans-dimensional Bayesian
+inversion of 2D magnetotelluric (MT) data for isotropic resistivity, with
+optional joint sampling of static-shift factors. The inversion, processing and
+figure scripts are written in MATLAB; the deep-learning surrogate is written in
+Python (PyTorch).
+
+\paragraph{Why a surrogate.} Gradient-based inversion of MT data usually
+returns a single model, with little appraisal of how well its parameters are
+constrained. Trans-dimensional Bayesian inversion generates an ensemble of
+models from the posterior distribution, which quantifies the uncertainty of
+every model parameter, and lets the data decide the number of model cells. The
+cost is high: a 2D MT inversion of this type needs millions of forward
+simulations. The code therefore replaces the finite-difference (FD) forward
+solver inside the sampler with \textbf{EFDO}, a trained neural operator used as
+a deep-learning surrogate (DLS). The FD solver is still in the code and can be
+selected instead (\cdata{DL\_based\_FWD} = false).
+
+\paragraph{Method in brief.} The posterior is sampled with reversible-jump
+Markov chain Monte Carlo (rjMCMC). The subsurface is described by a variable
+number of Voronoi cells, each with one resistivity. The number of cells, their
+positions and their resistivities are all unknowns. Two further groups of
+unknowns are optional: a TE and a TM static shift for every site, which reduces
+the effect of galvanic distortion, and a noise scaling factor for each data
+subset (hierarchical Bayes). Parallel tempering can be used to help the chains
+move between modes.
+
+\paragraph{Main results of the paper.}
+\begin{itemize}[nosep]
+  \item More than an order-of-magnitude speed-up over the FD forward solver on
+        synthetic data, with comparable results.
+  \item Joint estimation of static shift, with uncertainty, for the TE and TM
+        modes.
+  \item Field application to a subset of COPROD2 (central 260~km of the
+        profile): a 4~km thick sedimentary layer over a resistive basement, and
+        the conductive North American Central Plains anomaly in the centre of
+        the profile.
+  \item Results consistent with previous deterministic studies, plus
+        uncertainty estimates for resistivity and static shift.
+\end{itemize}
+
+\paragraph{Code availability.} The code is at
+\url{https://github.com/Kaustav546/DL_TDBI_SS.git} and is freely available
+under the MIT License
+(\url{https://github.com/Kaustav546/DL_TDBI_SS/blob/main/LICENSE}).
+
+\paragraph{Scope.} The MT path (\cdata{inversion\_method = 'MT'}), with the
+DLS or the FD solver, is the supported path. The DC and joint MT--DC paths are
+not functional (Section~\ref{sec:limitations}).
+
+% ============================================================================
+\section{Folder layout and requirements}
+\label{sec:requirements}
+% ============================================================================
+
+\subsection{Folders}
+
+\begin{longtable}{>{\raggedright\arraybackslash\ttfamily}p{5.8cm}p{9.4cm}}
+\toprule
+\normalfont\textbf{File / folder} & \textbf{Content}\\
+\midrule\endhead
+Inversion\_Code/\allowbreak Bayesian\_Run.m & Main script. Sets the file names, reads data and mesh, runs all chains, saves the chains.\\
+Inversion\_Code/\allowbreak GetDefault\allowbreak Parameters.m & All user parameters, in commented sections (Section~\ref{sec:parameters}).\\
+Inversion\_Code/\allowbreak 2D\_MT/ & Sampler, moves, likelihood, forward interface (\code{Fwd\_response.m}), FD solver, I/O.\\
+Inversion\_Code/\allowbreak load\_EFDO.m & Checks the Python environment and loads the DLS into MATLAB (Section~\ref{sec:python}).\\
+Inversion\_Code/\allowbreak EFDO\_predictor.py & Python module called from MATLAB: loads the EFDO network and runs one prediction (Section~\ref{sec:efdo}).\\
+Inversion\_Code/\allowbreak EFDO.py, utilities.py & EFDO network definition and normalisers.\\
+Inversion\_Code/\allowbreak config\_EFDO.yml & EFDO configuration (network size, training grid).\\
+Inversion\_Code/\allowbreak EFDO\_model\_\allowbreak epoch\_430.pkl & Trained EFDO weights.\\
+Inversion\_Code/\allowbreak EFDO\_normalizers.pt & Normalisation values and frequency axis of the network.\\
+Inversion\_Code/\allowbreak TrainDataSet.mat & Training set (3.7~GB, optional); only needed to recompute the normalisation values or to train the network again.\\
+Inversion\_Code/\allowbreak *.dat & Example data file (\code{4\_block\_data\_Z\_64\_stat.dat}) and initial model (\code{DL\_model\_revised.dat}).\\
+create\_data\_model/ & Scripts to build a true and a guess model, a site layout and synthetic data (Section~\ref{sec:synthetic}).\\
+Processing\_code/ & Chain processing, plots and responses of posterior models (\code{P0}, \code{P1}, \code{P2}, \code{P4}, \code{P5}; Section~\ref{sec:using}).\\
+Data\_Upload/ & Data, results and figure scripts of the paper: \code{Synthetic} (Figures 9--18) and \code{COPROD2} (Figures 19--21); see Section~\ref{sec:dataset}.\\
+Manual/ & This manual.\\
+\bottomrule
+\end{longtable}
+
+Keep the folders side by side: the scripts in \code{Processing\_code} and
+\code{create\_data\_model} find the inversion code and the chain files in
+\code{../Inversion\_Code}.
+
+\subsection{MATLAB}
+
+MATLAB (tested with R2025a on Windows) with:
+\begin{itemize}[nosep]
+  \item \textbf{Image Processing Toolbox} (\code{imresize}): inversion with the
+        DLS;
+  \item \textbf{Statistics and Machine Learning Toolbox}: parallel tempering
+        (\code{randsample}) and Figures 11, 15 to 18, 20 and 21.
+\end{itemize}
+
+\subsection{Python (only for the DLS)}
+\label{sec:python}
+
+The figures, the FD solver and the processing do not need Python (except
+\code{P5} with the DLS). The DLS needs \code{torch}, \code{numpy},
+\code{scipy}, \code{h5py} and \code{pyyaml}. A minimal environment is created
+with
+\begin{lstlisting}
+conda create -n dl-bayesian python=3.10
+conda activate dl-bayesian
+pip install torch numpy scipy h5py pyyaml
+\end{lstlisting}
+
+\paragraph{GPU.} A CUDA GPU is used automatically if PyTorch sees one;
+otherwise the CPU is used. On Windows, a plain \code{pip install torch}
+installs a CPU-only build. For an NVIDIA GPU, install the CUDA build with the
+command given on \url{https://pytorch.org/get-started/locally/}. This check
+should print \code{True}:
+\begin{lstlisting}
+python -c "import torch; print(torch.cuda.is_available())"
+\end{lstlisting}
+
+\paragraph{Connection to MATLAB.} In a fresh MATLAB session, select the Python
+of this environment (needed only once):
+\begin{lstlisting}[language=matlabsimple]
+pyenv('Version', 'C:\path\to\envs\dl-bayesian\python.exe')
+\end{lstlisting}
+
+\paragraph{If loading fails.} \code{load\_EFDO.m} reports missing packages
+(\code{numpy}, \code{torch}, \code{scipy}, \code{pyyaml}) with the \code{pip}
+command that installs them. If MATLAB reports a \code{DLL load failed} error
+from a Python library, that library clashes with one inside MATLAB. Restart
+MATLAB, run the line below once and run the inversion again. Python then runs in
+a separate process, which makes each prediction slower.
+\begin{lstlisting}[language=matlabsimple]
+pyenv('ExecutionMode', 'OutOfProcess')
+\end{lstlisting}
+
+\subsection{Tested environment}
+
+\begin{center}
+\begin{tabular}{lp{10.8cm}}
+\toprule
+Component & Version\\
+\midrule
+Operating system & Windows (the figure scripts use the path separator \code{\textbackslash})\\
+MATLAB & R2025a; DLS loading and a short inversion also checked with R2025b on Windows 11\\
+Python & 3.10.11\\
+Packages & PyTorch 2.5.1 (CUDA 12.1), NumPy 2.2.6, SciPy 1.15.3, h5py 3.16.0, PyYAML 6.0.3\\
+Execution & CUDA GPU (NVIDIA RTX 4000 SFF Ada), Python running inside MATLAB\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% ============================================================================
+\section{Running an inversion}
+\label{sec:running}
+% ============================================================================
+
+The steps below run the supplied synthetic example (4-block data without static
+shift).
+
+\subsection{Step 1: Get the code}
+
+\begin{lstlisting}
+git clone https://github.com/Kaustav546/DL_TDBI_SS.git
+\end{lstlisting}
+Or download and unzip the archive. Keep the folders side by side.
+
+\subsection{Step 2: Set up Python}
+
+Follow Section~\ref{sec:python}. Skip this step if you use the FD solver
+(\cdata{DL\_based\_FWD} = false). The trained DLS is supplied, so no training is
+needed to run an inversion (Section~\ref{sec:efdo}).
+
+\subsection{Step 3: Choose the data and starting model}
+
+\code{Bayesian\_Run.m} is already set for the example. For other data, copy the
+files into \code{Inversion\_Code} and edit these lines:
+\begin{lstlisting}[language=matlabsimple]
+folder_name      = '4_block_data_Z_64_stat';      % folder for a copy of the chains
+CData.data_mt    = '4_block_data_Z_64_stat.dat';  % MT data file
+CData.model_file = 'DL_model_revised.dat';        % initial model (defines the mesh)
+\end{lstlisting}
+
+EFDO predicts at 64 sites ($y=-126$ to $126$~km, every 4~km) and 32 periods
+(0.042 to 1820~s). For other site positions, set
+\cdata{interpolation\_required} = true. For other periods, use the FD solver.
+
+\subsection{Step 4: Set the inversion options}
+
+Edit \code{GetDefaultParameters.m}. The main settings are listed here; all
+others are in Section~\ref{sec:parameters}.
+
+\begin{center}
+\begin{tabular}{>{\ttfamily}llp{7.6cm}}
+\toprule
+\normalfont Field of \code{CData} & Default & Meaning\\
+\midrule
+DL\_based\_FWD & true & true: DLS; false: FD solver\\
+static\_bayesian & false & true: sample static shifts; false: no static shifts\\
+temperature & \code{[1]} & one entry per chain; values above 1 are hot chains for parallel tempering\\
+nsteps, nsamples & 300, 100 & steps, and iterations per step\\
+minnodes, maxnodes & 5, 50 & range of the number of cells\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The defaults are not the settings of the paper (see
+Section~\ref{sec:papersettings}). For a quick first test, set
+\cdata{nsteps} = 10.
+
+\subsection{Step 5: Run the inversion}
+
+\begin{lstlisting}[language=matlabsimple]
+cd Inversion_Code
+Bayesian_Run
+\end{lstlisting}
+
+With the DLS, the command window shows \code{loading EFDO network}, then
+\code{MCMC Procedure Starts}. While loading, \code{EFDO\_predictor.py} reports
+whether the network runs on the GPU or the CPU. Each step prints the acceptance
+ratio, nRMS and number of cells of every chain (Section~\ref{sec:output}).
+The run writes, in \code{Inversion\_Code}:
+\begin{itemize}[nosep]
+  \item \code{MT\_TD\_Chain\_001.mat}, \code{002}, \ldots: one file per chain,
+        saved every 5 steps and at the last step;
+  \item a copy of the chain files in the folder named by \code{folder\_name};
+  \item \code{LogFile.dat}: the progress log, overwritten at every start.
+\end{itemize}
+
+\subsection{Step 6: Stop, resume or start again}
+\label{sec:restart}
+
+\begin{itemize}[nosep]
+  \item \textbf{Stop}: press \code{Ctrl+C} in MATLAB.
+  \item \textbf{Resume}: run \code{Bayesian\_Run} again. It continues from the
+        chain files in \code{Inversion\_Code}, that is, from the last saved
+        step. To extend a finished run, increase \cdata{nsteps} first.
+  \item \textbf{Start a new inversion}: first move the
+        \code{MT\_TD\_Chain\_*.mat} files out of \code{Inversion\_Code}.
+\end{itemize}
+
+At the start, \code{initialise\_chain} looks for the chain files of all chains:
+\begin{itemize}[nosep]
+  \item none present: every chain starts from the prior;
+  \item all present, readable and with the same number of steps: every chain
+        continues from its last stored model and new steps are appended;
+  \item only some present, unreadable, or with different numbers of steps:
+        the run stops with a message naming the files. Restore the missing
+        files, or move all chain files away to start a new run;
+  \item written by the older sampler that stored only accepted models (no
+        field \code{accepted}): the run stops, so that the files are not
+        overwritten. Move or rename them to start a new run.
+\end{itemize}
+Only the stored samples are read from the chain files. The parameters, data
+and mesh are always those of the current run, so \code{GetDefaultParameters}
+may be edited before a restart.
+
+\subsection{Step 7: Process and plot the results}
+
+\begin{lstlisting}[language=matlabsimple]
+cd ../Processing_code
+P0_process_chains            % posterior statistics
+P1_plot_chain_convergence    % nRMS and number of cells against iteration
+P2_plot_rho_maps             % mean, median, mode and uncertainty maps
+P4_plot_distogram            % resistivity probability against depth
+\end{lstlisting}
+
+\code{P0\_process\_chains} discards the first 20 steps as burn-in
+(\code{steps\_discard}), so the run must be longer than that; for a 10-step
+test, lower \code{steps\_discard}. Check the convergence plot and adjust the
+burn-in before using the maps. Section~\ref{sec:using} gives the details.
+
+% ============================================================================
+\section{How the code works}
+% ============================================================================
+
+\subsection{Program flow}
+
+\begin{center}
+\begin{tikzpicture}[
+  node distance=0.55cm,
+  box/.style={draw, rounded corners, fill=blue!5, text width=11.5cm,
+              align=left, inner sep=5pt, font=\small},
+  arr/.style={-{Stealth[length=2.2mm]}, thick}]
+\node[box] (a) {\textbf{GetDefaultParameters}: parameters into the structure \code{CData}};
+\node[box, below=of a] (b) {\textbf{ReadModel\_MT}: mesh (\code{M1});
+  \textbf{Read\_Data\_MT}: data (\code{dobs.MT}); \textbf{ParameterCell}: inversion domain;
+  \textbf{load\_EFDO} (or \textbf{InterpolantMatrix\_TE/TM} for the
+  finite-difference solver); \textbf{FormCdInv}: data errors};
+\node[box, below=of b] (c) {\textbf{initialise\_chain}: restart from the chain files, or draw a
+  random starting model from the prior for every chain};
+\node[box, below=of c] (d) {\textbf{Loop over steps} \code{is = 1:nsteps}\\
+  \quad loop over chains: \textbf{Bay\_hier\_static} runs \cdata{nsamples}
+  iterations and stores the model at every one\\
+  \quad \textbf{print\_info}: acceptance rates and nRMS (screen and \code{LogFile.dat})\\
+  \quad \textbf{save\_chain}: chain files (every 5th step and the last step)\\
+  \quad \textbf{swap\_temperatures}: parallel-tempering swaps (if any $T>1$)};
+\node[box, below=of d] (e) {\textbf{Post-processing} (\code{Processing\_code}, \code{P0}--\code{P4}): burn-in,
+  thinning, posterior statistics and figures};
+\draw[arr] (a) -- (b); \draw[arr] (b) -- (c); \draw[arr] (c) -- (d); \draw[arr] (d) -- (e);
+\end{tikzpicture}
+\end{center}
+
+A \emph{step} is one call of \code{Bay\_hier\_static} per chain. Within a step
+the chain runs \cdata{nsamples} \emph{iterations} (one proposal each) and
+stores the state of the chain after every iteration, accepted or not
+(Section~\ref{sec:weights}). A chain therefore has
+\cdata{nsteps}$\times$\cdata{nsamples} samples; the number of accepted
+proposals varies. The chains are run one after the other (no \code{parfor}).
+
+\subsection{Model parameterisation}
+\label{sec:param}
+
+A model consists of $k$ cells, $k_{\min}\le k\le k_{\max}$
+(\cdata{minnodes}, \cdata{maxnodes}). Internally a model is a $k\times 3$
+matrix:
+
+\begin{center}
+\begin{tabular}{clp{5.6cm}}
+\toprule
+Column & Quantity & Unit\\
+\midrule
+1 & $y$, horizontal position along the profile & km\\
+2 & $z$, depth & $\log_{10}$(m) if \cdata{logdomain} = true, else km\\
+3 & $\log_{10}\rho$ & $\log_{10}(\Omega$m)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+With \cdata{logdomain} = true, depth is sampled uniformly in $\log_{10} z$, so
+cells are denser near the surface.
+
+\paragraph{Mapping to the surrogate grid.} Before each forward calculation the
+Voronoi model is mapped onto a fixed grid of cell centres
+(\code{Fwd\_response.m}), with $y$ and $z$ both converted to metres. For the
+surrogate the grid is set in \code{Bayesian\_Run.m}:
+\begin{itemize}[nosep]
+  \item 64 columns: the centres of mesh cells 10 to 73 in $y$ (4 km wide for
+        the example mesh, from $-126$ to $126$~km);
+  \item 32 rows: the centres of the top 32 earth cells of the mesh (down to
+        85.2~km for the example mesh).
+\end{itemize}
+Two mappings are available (\cdata{mapping\_method}):
+\begin{itemize}[nosep]
+  \item \code{'vornoni'}: nearest nucleus (\code{griddata(\ldots,'nearest')});
+        every grid cell takes the resistivity of the nearest nucleus.
+  \item \code{'interp'}: natural-neighbour interpolation of $\log_{10}\rho$
+        between nuclei. Four extra points with 100~$\Omega$m are added at the
+        corners of the mesh so that the whole grid lies inside the
+        interpolation hull (see Section~\ref{sec:limitations}).
+\end{itemize}
+
+\subsection{The EFDO surrogate}
+\label{sec:efdo}
+
+\paragraph{Input and output.} The mapped grid ($64\times 32$, $y\times z$) is
+stretched to $64\times 64$ by repeating each depth cell
+(\code{imresize(\ldots,'nearest')}), transposed, and passed as
+$\log_{10}$ conductivity ($-\log_{10}\rho$) to
+\code{EFDO\_predictor.run\_prediction}. The network returns, for 32 periods
+and 64 sites, $\log_{10}\rho_{xy}$, $\log_{10}\rho_{yx}$, $\phi_{xy}$ and
+$\phi_{yx}$ (degrees). \code{Fwd\_response} stores them as TE and TM
+apparent resistivity and phase (180$^\circ$ is added to $\phi_{yx}$) and, for
+impedance data, converts them to
+\begin{equation}
+  Z_{\mathrm{TE}} = \sqrt{\omega\mu_0\,\rho_{xy}}\;e^{i\phi_{xy}},\qquad
+  Z_{\mathrm{TM}} = -\sqrt{\omega\mu_0\,\rho_{yx}}\;e^{i\phi_{yx}},
+\end{equation}
+followed by complex conjugation to match the sign convention of the data.
+Missing data are set to zero with the data mask.
+
+\paragraph{Fixed geometry.} The network was trained for one site layout and
+one set of periods. The data must therefore have:
+\begin{itemize}[nosep]
+  \item the 32 periods of the training set (\code{freq} in
+        \code{TrainDataSet.mat}), in the same order;
+  \item 64 sites at $y = -126, -122, \ldots, 126$~km
+        (\cdata{MT.cord.ymain}). If the sites differ, set
+        \cdata{interpolation\_required} = true: the responses are then
+        linearly interpolated from these 64 positions to the data sites
+        (which must lie between $-126$ and $126$~km). This interpolation is
+        applied to impedance data only, not to apparent resistivity and phase.
+\end{itemize}
+The code does not check the periods; data with other periods give wrong
+results without a warning.
+
+\paragraph{Normalisation cache.} EFDO needs the mean and standard deviation
+of its training inputs and outputs, and the frequency axis.
+\code{EFDO\_predictor.py} computes them from \code{TrainDataSet.mat} on first
+use and saves them in \code{EFDO\_normalizers.pt}. Later imports load this
+small file. The cache is recomputed automatically when the size or date of
+\code{TrainDataSet.mat} changes, or when \code{ntrain}, \code{r\_train},
+\code{s\_train} or \code{n\_out} change in \code{config\_EFDO.yml}. If
+\code{TrainDataSet.mat} is absent, the cache is used with a warning, so the
+inversion can run on a machine without the training set. A copied or
+downloaded \code{TrainDataSet.mat} usually has a new date, so the first run then
+reads it once (several GB) and recomputes the values.
+
+\paragraph{Training a new network.} To train EFDO from scratch, for example for
+another site layout or other periods, use the original EFDO repository,
+\url{https://github.com/CUG-EMI/EFDO.git}. The training set of the supplied
+network is \code{Inversion\_Code/TrainDataSet.mat}.
+
+\paragraph{Finite-difference alternative.} With \cdata{DL\_based\_FWD} =
+false, the model is written into the full mesh and
+\code{Forward\_MT\_Efficient.m} solves the TE and TM modes by finite
+differences (1D boundary conditions at the sides, \cdata{nzAir} air layers on
+top). This is much slower but needs no network and no fixed site layout.
+
+\subsection{Prior}
+
+All priors are uniform and independent:
+
+\begin{center}
+\begin{tabular}{p{5.2cm}p{9.8cm}}
+\toprule
+Parameter & Prior\\
+\midrule
+Number of cells $k$ & uniform integer on $[k_{\min}, k_{\max}]$\\
+Nucleus $y$ & $U$(\cdata{min\_y}, \cdata{max\_y}) (input in m, used in km)\\
+Nucleus $z$ & $U$(\cdata{min\_z}, \cdata{max\_z}) (in $\log_{10}$ m when \cdata{logdomain})\\
+$\log_{10}\rho$ & $U(\log_{10}$\cdata{resmin}$,\ \log_{10}$\cdata{resmax}$)$\\
+Noise factor $\lambda_j$ & $U$(\cdata{sigma\_noise\_min}, \cdata{sigma\_noise\_max})\\
+Static shift $s$ (per site, TE and TM) & $U$(\cdata{min\_st}, \cdata{max\_st}), in $\log_{10}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Proposals outside these bounds are rejected (never clamped to the bounds).
+
+\subsection{Likelihood and data noise}
+
+Let $\mathbf{d}$ be the observed data, $\mathbf{g}(\mathbf{m})$ the predicted
+data and $\sigma_l$ the error of datum $l$ from the data file. With the
+hierarchical option each datum belongs to a subset $j(l)$ (error index in the
+data file) whose errors are scaled by a factor $\lambda_{j}$:
+$\hat\sigma_l = \lambda_{j(l)}\,\sigma_l$ (\code{estimate\_noise.m}); without
+it $\lambda_j = 1$. The misfit is
+\begin{equation}
+  \phi(\mathbf{m}) = \sum_l \frac{|d_l - g_l(\mathbf{m})|^2}{\hat\sigma_l^{\,2}} .
+\end{equation}
+The negative log-likelihood stored as \code{like} (\code{Residual.m}) is
+\begin{equation}
+  \mathcal{L} = \begin{cases}
+     \phi & \text{complex data (impedances)},\\[2pt]
+     \phi/2 & \text{real data (log$_{10}$ apparent resistivity and phase)}.
+  \end{cases}
+\end{equation}
+For complex data this assumes that $\sigma_l$ is the standard deviation of
+the complex value as a whole; see Section~\ref{sec:limitations}. When
+$\lambda$ changes, the normalisation $\sum_l \log(\hat\sigma_l/\hat\sigma'_l)$
+(twice this for complex data) enters the acceptance ratio. The normalised
+misfit reported as nRMS is $\sqrt{\phi/N}$, with $N$ the number of real data
+values (two per complex datum). With errors that are the standard deviation of
+the complex value, a model that fits the data to the noise therefore gives
+nRMS $\approx 1/\sqrt2 = 0.71$, not 1.
+
+\paragraph{Static shift.} With \cdata{static\_bayesian} = true each site has
+two values $s_{\mathrm{TE}}$, $s_{\mathrm{TM}}$ ($\log_{10}$). For apparent
+resistivity data they are added to $\log_{10}\rho_a$; for impedance data the
+predicted impedance is multiplied by $10^{s}$ (so $\rho_a$ changes by
+$10^{2s}$).
+
+\subsection{Moves}
+
+\begin{center}
+\begin{tabular}{clll}
+\toprule
+ptype & Move & File & Remarks\\
+\midrule
+1 & birth & \code{cell\_birth.m} & new cell, position from the prior\\
+2 & death & \code{cell\_death.m} & a cell chosen uniformly is removed\\
+3 & move & \code{cell\_move.m} & Gaussian step of one nucleus in $y$ and $z$\\
+4 & resistivity & \code{change\_rho.m} & Gaussian step of $\log_{10}\rho$ of one cell\\
+5 & noise & \code{change\_noise.m} & Gaussian step of one $\lambda_j$\\
+6 & static shift & \code{change\_distortion.m} & Gaussian step of one $s$ of one site\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Moves 5 and 6 change only their own parameter; the other is kept at its
+current value.
+
+\paragraph{Choice of move} (\code{proposeType.m}).
+Without noise and static parameters, the move is drawn with the cumulative
+probabilities \cdata{proposal\_bdmsn} (default \code{[0.3 0.6 0.8 1]}:
+birth 0.3, death 0.3, move 0.2, resistivity 0.2). With noise and/or static
+shift, even iterations choose birth, death or move with \cdata{proposal\_bdm}
+(default \code{[0.3 0.6 1]}) and odd iterations choose among resistivity and
+the noise/static moves with \cdata{proposal\_cn} (one of them) or
+\cdata{proposal\_cns} (both).
+
+\textbf{Birth and death must have equal probability}: the first two
+intervals of \cdata{proposal\_bdmsn} and of \cdata{proposal\_bdm} must be
+equal. The acceptance ratio has no term for unequal probabilities, so
+unequal values bias the number of cells.
+
+\paragraph{Step sizes.}
+\begin{itemize}[nosep]
+  \item Move: $y' = y + \cdata{sigma\_loc\_y}\cdot\frac{y_{\max}-y_{\min}}{100}\,\varepsilon$,
+        and the same for $z$ with \cdata{sigma\_loc\_z} ($\varepsilon\sim N(0,1)$);
+        the step is given in \% of the prior width.
+  \item Resistivity: $\log_{10}\rho' = \log_{10}\rho + \cdata{sigma\_rho}\,\varepsilon$.
+  \item Noise: $\lambda' = \lambda + \cdata{sigma\_noise}\,\varepsilon$.
+  \item Static shift: $s' = s + \cdata{sigma\_st}\cdot\frac{s_{\max}-s_{\min}}{100}\,\varepsilon$.
+\end{itemize}
+All step sizes except \cdata{sigma\_noise} are vectors with one value per
+chain, so hot chains can take larger steps.
+
+\paragraph{Birth kernel} (\cdata{kernel}).
+\begin{itemize}[nosep]
+  \item \cdata{kernel} = 1: the resistivity of a new cell is drawn from the
+        prior. The proposal/prior term of the acceptance ratio is then zero
+        and birth and death are accepted on the likelihood ratio alone.
+  \item \cdata{kernel} = 0: the new value is drawn from a Gaussian with
+        standard deviation $s$ = \cdata{sigma\_rho} centred on the
+        resistivity $c$ of the nearest existing nucleus. Distances are
+        measured in physical units ($y$ and $z$ both in km,
+        \code{node\_coords\_km.m}) in both birth and death, so that death
+        finds the same neighbour as the matching birth. The term
+        \begin{equation}
+          \log\frac{p(\rho)}{q(\rho)} =
+          \log\!\big(s\sqrt{2\pi}\big) + \frac{(\rho - c)^2}{2s^2} - \log\Delta\rho
+        \end{equation}
+        ($\Delta\rho$ = prior width) is added for a birth and subtracted for
+        the matching death, where the centre is computed from the model
+        after the removal.
+\end{itemize}
+
+\subsection{Acceptance and tempering}
+
+A proposal $\mathbf{m}\to\mathbf{m}'$ inside the prior is accepted with
+probability $\min(1, e^{\alpha})$,
+\begin{equation}
+  \alpha = \beta + \frac{-\mathcal{L}(\mathbf{m}') + \mathcal{L}(\mathbf{m}) + \nu}{T},
+\end{equation}
+where $\beta$ is the birth/death kernel term above (zero otherwise), $\nu$ the
+noise normalisation, and $T$ the chain temperature. Only the likelihood is
+tempered; chains with $T=1$ sample the posterior.
+
+\paragraph{Delayed rejection.} When a move (ptype 3) or resistivity change
+(ptype 4) is rejected, including when it fell outside the prior, a second
+proposal $\mathbf{y}_2$ is made from the current model $\mathbf{x}$ with the
+smaller step sizes \cdata{sigma\_loc\_y\_delayed},
+\cdata{sigma\_loc\_z\_delayed} and \cdata{sigma\_rho\_delayed} (default 1/4
+of the first-stage steps). With $\mathbf{y}_1$ the rejected first proposal
+and $s$ the first-stage step size actually used (for moves
+$\cdata{sigma\_loc\_y}\cdot(y_{\max}-y_{\min})/100$, and the same for $z$),
+the second stage uses
+\begin{align}
+  \alpha_2 &= \frac{-\mathcal{L}(\mathbf{y}_2)+\mathcal{L}(\mathbf{x})}{T}
+     + \sum \frac{(y_1-x)^2 - (y_1-y_2)^2}{2s^2} \nonumber\\
+     &\quad + \log\!\big[1-e^{\alpha_1(\mathbf{y}_2\to\mathbf{y}_1)}\big]
+     - \log\!\big[1-e^{\alpha_1(\mathbf{x}\to\mathbf{y}_1)}\big],
+\end{align}
+where the sum runs over the changed parameters; the last two terms are
+dropped when $\mathbf{y}_1$ was outside the prior. Delayed rejection is always
+on for moves and resistivity changes.
+
+\paragraph{Parallel tempering} (\code{swap\_temperatures.m}). After every step,
+if any chain has $T>1$, pairs of chains exchange their states (model,
+likelihood, noise factors, static shifts) with probability
+$\min(1,e^{\alpha_s})$,
+\begin{equation}
+  \alpha_s = \left(\frac{1}{T_1}-\frac{1}{T_2}\right)
+             \big[\mathcal{L}_1 - \mathcal{L}_2 + \nu_{12}\big],
+\end{equation}
+with the noise normalisation $\nu_{12}$ between the two chains when the noise
+is sampled. \cdata{jumptype} = 0 swaps \cdata{nchain\_for\_PT} random
+cold--hot pairs; \cdata{jumptype} = 1 tries all pairs in random order. With
+the default \cdata{temperature} = \code{[1]} no swaps are made.
+
+\subsection{What is stored: one sample per iteration}
+\label{sec:weights}
+
+The posterior is the distribution of the chain over \emph{iterations}. When a
+proposal is rejected the chain stays in the current model, and that repeated
+model is a posterior sample: a model that is hard to leave is repeated many
+times, which is how its higher posterior probability enters the result.
+Keeping only the accepted models with equal weight would bias the result
+towards models that are easy to leave.
+
+Each step therefore stores $N$ = \cdata{nsamples} rows, one per iteration.
+Row $r$ is the state of the chain after iteration $r$: the new model if the
+proposal was accepted, otherwise the current model again. Proposals outside
+the prior and proposals whose likelihood cannot be used are rejections and
+also repeat the current model. The fields \code{step} (move type proposed),
+\code{accepted} and \code{delayed} record what happened at each iteration.
+This is the scheme of the transdimensional tomography codes of the Edinburgh
+group (MCTomo by Zhang \& Curtis and the TDTomo codes of Galetti et al.),
+which run a fixed number of iterations and record every iteration; they
+store only the change made by each move and rebuild the models later,
+whereas this code stores the full model of every iteration.
+
+The stored rows are a plain MCMC chain: burn-in, convergence plots and
+thinning by any interval are done directly on the rows, without weights.
+
+% ============================================================================
+\section{Parameters}
+\label{sec:parameters}
+% ============================================================================
+
+All parameters are fields of \code{CData} set in
+\code{Inversion\_Code/GetDefaultParameters.m}. \code{Bayesian\_Run} calls it once at
+the start and again just before the main loop. Defaults are those of the
+distributed file, which is arranged in numbered sections with a short comment
+on every field:
+
+\begin{enumerate}[nosep]
+  \item chains and parallel tempering (\code{temperature}, \code{jumptype});
+  \item run length and storage (\code{nsteps}, \code{nsamples});
+  \item forward model and inversion switches;
+  \item prior bounds (cells, positions in metres, resistivity, static shift);
+  \item proposal probabilities;
+  \item proposal step sizes (birth kernel, resistivity, cell move);
+  \item noise factors and static shift;
+  \item derived values and fixed constants (unit conversions, \code{eps},
+        air layers): normally not edited;
+  \item fields not used by the MT inversion (DC and Occam settings, kept
+        for the older code).
+\end{enumerate}
+The tables below follow the same order.
+
+\subsection{Chains and run length}
+
+\begin{longtable}{>{\ttfamily}p{3.9cm}p{3.2cm}p{8.0cm}}
+\toprule
+\normalfont\textbf{Field} & \textbf{Default} & \textbf{Meaning}\\
+\midrule\endhead
+temperature & \code{[1]} & Temperature of each chain; its length sets the number of chains \code{nChains}.\\
+nsteps & 300 & Number of steps.\\
+nsamples & 100 & Iterations (= stored samples) per step and chain.\\
+jumptype & 0 & Parallel tempering scheme (0 random cold--hot pairs, 1 all pairs). Option 2 (nearest temperature) is named in the file but not implemented.\\
+nchain\_for\_PT & computed & Number of cold--hot pairs tried per step (\code{jumptype}=0).\\
+\bottomrule
+\end{longtable}
+
+\subsection{Forward model}
+
+\begin{longtable}{>{\ttfamily}p{3.9cm}p{3.2cm}p{8.0cm}}
+\toprule
+\normalfont\textbf{Field} & \textbf{Default} & \textbf{Meaning}\\
+\midrule\endhead
+DL\_based\_FWD & true & true: EFDO surrogate; false: finite-difference solver.\\
+interpolation\_\allowbreak required & false & Interpolate the surrogate responses from the 64 training sites to the data sites (impedance data).\\
+mapping\_method & \code{'interp'} & \code{'vornoni'}: nearest nucleus; \code{'interp'}: natural-neighbour interpolation with fixed 100~$\Omega$m corner points.\\
+\bottomrule
+\end{longtable}
+
+\subsection{Prior bounds and parameterisation}
+
+\begin{longtable}{>{\ttfamily}p{3.9cm}p{3.2cm}p{8.0cm}}
+\toprule
+\normalfont\textbf{Field} & \textbf{Default} & \textbf{Meaning}\\
+\midrule\endhead
+min\_y, max\_y & $-140000$, $140000$ & Horizontal extent of nuclei (m; converted to km).\\
+min\_z, max\_z & 0, 150000 & Depth extent (m). With \code{logdomain} the lower bound is set to $\log_{10}100$ and the upper to $\log_{10}$\code{max\_z}.\\
+logdomain & true & Sample depth in $\log_{10}$(m).\\
+resmin, resmax & $10^{-1}$, $10^{5}$ & Resistivity bounds ($\Omega$m).\\
+minnodes, maxnodes & 5, 50 & Bounds on the number of cells.\\
+scale & 1000 & m to km conversion.\\
+\bottomrule
+\end{longtable}
+
+\subsection{Proposals}
+
+Vectors marked (chain) have one entry per chain: the first
+\code{nChains\_atT1} entries for the $T=1$ chains, then the hot chains.
+
+\begin{longtable}{>{\ttfamily}p{3.9cm}p{3.2cm}p{8.0cm}}
+\toprule
+\normalfont\textbf{Field} & \textbf{Default} & \textbf{Meaning}\\
+\midrule\endhead
+proposal\_bdmsn & [0.3 0.6 0.8 1] & Cumulative probabilities of birth, death, move, resistivity (no noise/static). Birth and death must be equal.\\
+proposal\_bdm & [0.3 0.6 1] & Birth, death, move on even iterations (with noise/static). Birth and death must be equal.\\
+proposal\_cn & [0.5 1] & Resistivity and noise \emph{or} static, odd iterations.\\
+proposal\_cns & [0.33 0.66 1] & Resistivity, noise and static, odd iterations.\\
+kernel & 1 & Birth kernel: 1 prior, 0 Gaussian around the nearest cell.\\
+sigma\_rho & 0.2 (cold), 0.2--0.3 (hot) & (chain) Resistivity step and Gaussian birth-kernel SD, $\log_{10}\Omega$m.\\
+sigma\_rho\_delayed & \code{sigma\_rho/4} & (chain) Second-stage resistivity step.\\
+sigma\_loc\_y & 1 (cold), 1--5 (hot) & (chain) Horizontal move step in \% of the prior width (1 = 2.8~km with the default bounds).\\
+sigma\_loc\_z & 1 (cold), 1--2 (hot) & (chain) Vertical move step in \% of the prior width; with \code{logdomain} 1 = about 7.6\% of the depth.\\
+sigma\_loc\_*\_delayed & 1/4 of the above & (chain) Second-stage move steps.\\
+eps & $10^{-9}$ & Proposals with $|\mathcal{L}|<$ \code{eps} are treated as rejected (the row repeats the current model).\\
+\bottomrule
+\end{longtable}
+
+\subsection{Noise (hierarchical) and static shift}
+
+\begin{longtable}{>{\ttfamily}p{3.9cm}p{3.2cm}p{8.0cm}}
+\toprule
+\normalfont\textbf{Field} & \textbf{Default} & \textbf{Meaning}\\
+\midrule\endhead
+hiercal\_bayesian & false & Sample the noise factors $\lambda_j$, one per error index in the data file.\\
+sigma\_noise\_min, \_max & 0.05, 20 & Prior of $\lambda_j$.\\
+sigma\_noise & 0.002 & Step of $\lambda_j$. The default is very small; values of order 0.02--0.1 are usually more efficient.\\
+static\_bayesian & false & Sample a TE and a TM static shift per site.\\
+min\_st, max\_st & $\log_{10}0.01$, $\log_{10}100$ & Prior of the static shifts ($\log_{10}$).\\
+sigma\_st & 0.5 (cold), 0.5--1 (hot) & (chain) Static-shift step in \% of the prior width.\\
+\bottomrule
+\end{longtable}
+
+Sections 8 and 9 of the file (unit conversions, air layers \code{nzAir},
+air resistivity, constants, and the DC/Occam fields) normally need no change.
+
+% ============================================================================
+\section{Input files}
+% ============================================================================
+
+\subsection{Mesh file}
+\label{sec:modelfile}
+
+The mesh file defines the finite-difference mesh. With the surrogate it sets
+the grid on which the Voronoi model is mapped (Section~\ref{sec:param}); with
+the finite-difference solver it is also the forward mesh. The resistivities in
+the file are used only as background by the finite-difference solver. It is
+read by \code{ReadModel\_MT.m}. Layout:
+
+\begin{lstlisting}
+# Guess Model for DL training      <- line 1: comment
+82 45 LINEAR                       <- line 2: ny nz type
+263328.00 173241.00 ... 263328.00  <- ny cell widths in y (m), left to right
+  50.00   60.00 ...                <- nz cell thicknesses in z (m), top down
+ rho : nz rows of ny values        <- resistivity, row = depth, column = y
+-879954.00   0.00                  <- origin: y of the left edge (m), z (m)
+                                   <- optional: rotation (degrees)
+\end{lstlisting}
+
+\begin{itemize}[nosep]
+  \item One block of resistivities in $\Omega$m, read in free format (all $y$
+        for the first depth, then the next depth).
+  \item Type \code{LINEAR} (resistivity in $\Omega$m) or \code{LOGE}
+        (natural log). \code{LOG10} is recognised but not converted, so use
+        \code{LINEAR}.
+  \item If the first origin value is 0 the mesh is centred on $y=0$;
+        otherwise it is the $y$ coordinate of the left edge. The top of the
+        mesh is $z=0$.
+  \item \cdata{nzAir} (default 7) air layers are added above the surface
+        automatically; do not include them in the file.
+  \item For the surrogate the mesh must give 64 cells of the training width
+        between mesh cells 10 and 73 in $y$ (4~km cells from $-128$ to
+        $128$~km in the example), and its top 32 earth cells must match the
+        depth discretisation used for training.
+\end{itemize}
+
+\subsection{MT data file}
+\label{sec:datafile}
+
+The data file (\code{Read\_Data\_MT.m}) has one or two blocks (for example a
+TE and a TM block). Each block starts with two comment lines beginning with
+\code{\#} and six header lines beginning with \code{>}:
+
+\begin{lstlisting}
+#  Synthetic MT data
+#  Period(s) Station Code Stat_Lat Stat_Lon Y(m) Z(m) Component Real Imag Error
+>  TE_Impedance                 <- data type
+>  exp(-i\omega t)              <- time dependence
+>  [V/m]/[A/m]                  <- units
+>   0.000                       <- orientation (degrees)
+>     0.000    0.000            <- origin (lat lon)
+>  32 64                        <- number of periods, number of sites
+4.167000E-02 001  0.000 0.000  0.000 -126000.000 0.000 TE  9.258598E-02 -9.459912E-02 3.971025E-03 1
+...
+\end{lstlisting}
+
+\paragraph{Data lines.} One line per period, site and component:
+
+\begin{center}
+\begin{tabular}{cll}
+\toprule
+Column & Content & Note\\
+\midrule
+1 & period (s) & must be the 32 training periods\\
+2 & site code & text, e.g. \code{001}\\
+3, 4 & latitude, longitude & not used by the inversion\\
+5, 6, 7 & $x$, $y$, $z$ (m) & $y$ = position on the profile; $z$ = elevation\\
+8 & component & see the table below\\
+9, 10 & real, imaginary part & impedance types\\
+11 & error (standard deviation) & \\
+12 & error index & groups data for the noise factors\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+For the apparent resistivity and phase types there are 11 columns:
+column 9 is the value, column 10 its error and column 11 the error index.
+
+\paragraph{Supported data types.}
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Data type (header) & Components & Values\\
+\midrule
+\code{TE\_Impedance} & \code{TE} & $Z_{xy}$, complex\\
+\code{TM\_Impedance} & \code{TM} & $Z_{yx}$, complex\\
+\code{TE\_Rho\_Phase} & \code{RHOXY}, \code{PHSXY} & $\rho_a$ ($\Omega$m), phase (degrees)\\
+\code{TM\_Rho\_Phase} & \code{RHOYX}, \code{PHSYX} & $\rho_a$ ($\Omega$m), phase (degrees)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Use either the two impedance types or the two apparent-resistivity types in a
+file, not a mixture. Other types listed in \code{Read\_Data\_MT.m} (full
+impedance, tipper, phase tensor) are not handled by the 2D forward and
+likelihood code.
+
+\paragraph{Notes.}
+\begin{itemize}[nosep]
+  \item \textbf{Units} of impedances: \code{[V/m]/[A/m]} (= \code{Ohm}) is used
+        internally; \code{[V/m]/[T]} and \code{[mV/km]/[nT]} are converted on
+        reading. The units of the first block are applied to all blocks.
+  \item \textbf{Time dependence}: if the second header line contains a minus
+        sign (\code{exp(-i\textbackslash omega t)}) the data are used as they
+        are; otherwise they are taken as complex conjugates.
+  \item \textbf{Apparent resistivity} is converted to $\log_{10}\rho_a$ with
+        error $0.4343\,\sigma_\rho/\rho_a$; phase errors are in degrees.
+  \item \textbf{Missing data}: a missing line or a zero value marks the datum
+        as missing (\code{id} = 0).
+  \item \textbf{Error index}: an integer $j\ge1$. All data with the same index
+        share one noise factor $\lambda_j$ when \cdata{hiercal\_bayesian} =
+        true (for example 1 for TE and 2 for TM, as in the example file, or
+        one index per site).
+  \item Site elevations other than zero are read, but topography is not
+        modelled; use $z=0$.
+\end{itemize}
+
+\subsection{Supplied input data}
+\label{sec:supplied}
+
+\textbf{Synthetic} (64 sites from $-126$ to $126$~km, 32 periods from 0.042 to
+1820~s, TE and TM impedances), in \code{Data\_Upload/Synthetic} unless noted:
+
+\begin{longtable}{>{\raggedright\arraybackslash\ttfamily}p{5.8cm}p{9.4cm}}
+\toprule
+\normalfont\textbf{File} & \textbf{Content}\\
+\midrule\endhead
+DL\_model\_4\_blk.dat & True 4-block model.\\
+4\_block\_data\_Z\_64\_\allowbreak stat.dat & Its response with 3\,\% noise. It has \textbf{no} static shift, despite the name. Also in \code{Inversion\_Code}.\\
+DL\_model\_revised.dat & Initial model (in \code{Inversion\_Code}).\\
+DL\_model\_4\_blk.mat & \code{c\_elements} ($64\times4$): true static-shift factors on the impedance (linear, not $\log_{10}$), column 1 TE, column 4 TM.\\
+Model\_MT\_059.dat, \allowbreak MT\_Data\_Model\_059.dat & ModEM (deterministic) model and its response.\\
+\bottomrule
+\end{longtable}
+
+\textbf{COPROD2} (23 sites, 32 periods, TE and TM impedances), in
+\code{Data\_Upload/COPROD2}:
+
+\begin{longtable}{>{\raggedright\arraybackslash\ttfamily}p{5.8cm}p{9.4cm}}
+\toprule
+\normalfont\textbf{File} & \textbf{Content}\\
+\midrule\endhead
+C\_NLCG\_059.rho & ModEM (deterministic) model.\\
+factors\_computed.mat & \code{stat\_factor} (site $\times$ TE/TM): $\log_{10}$ factors on apparent resistivity; half of it applies to the impedance.\\
+site\_names.mat & Site names and positions.\\
+\bottomrule
+\end{longtable}
+
+The static-shifted synthetic data and the COPROD2 data files used in the
+inversions are not in these folders; their names are in \cdata{data\_mt} of the
+result files (Section~\ref{sec:dataset}).
+
+\subsection{Creating synthetic data}
+\label{sec:synthetic}
+
+The folder \code{create\_data\_model} builds an isotropic true model, a guess
+model, a site layout and synthetic data in the formats above. Run the three
+scripts in this order from that folder; all settings are at the top of each
+script. The response of the true model is always computed with the
+finite-difference solver, never with the surrogate.
+
+\begin{center}
+\begin{tabular}{>{\ttfamily}lp{10.4cm}}
+\toprule
+\normalfont Script / function & Purpose\\
+\midrule
+Make\_2D\_model\_iso.m & True model (\code{True\_model\_4blk.dat}) and guess model (\code{Guess\_model.dat}).\\
+Create\_MT\_array\_data.m & Sites, periods and modes (\code{MT\_array.dat}, placeholder values).\\
+Fwd2DMT.m & FD response of the true model at the array, noise, static shift (\code{DL\_4blk\_*.dat}).\\
+read\_mesh\_MT.m & Reads the mesh (and resistivities) of a model file.\\
+write\_model\_MT.m & Writes an isotropic model file (Section~\ref{sec:modelfile}).\\
+write\_data\_MT.m & Writes a data file with TE, TM or both blocks (Section~\ref{sec:datafile}).\\
+plot\_model\_2D.m & Plots a model.\\
+DL\_model\_4\_blk.dat & The original 4-block model; its mesh is the mesh of the true model.\\
+old/ & The previous scripts, kept for reference.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{1. Model (\code{Make\_2D\_model\_iso.m}).}
+The meshes are read from files, not rebuilt from parameters:
+\code{mesh\_file} (default \code{DL\_model\_4\_blk.dat}) gives the mesh of the
+true model and \code{guess\_mesh\_file} (default
+\code{../Inversion\_Code/DL\_model\_revised.dat}) that of the guess model. The two
+differ: the 4-block mesh has 62 cells of 4~km ($\pm124$~km), the training mesh
+64 ($\pm128$~km). With the surrogate the guess model must be on the training
+mesh, because \code{Bayesian\_Run.m} takes the $64\times32$ network grid from
+fixed cell indices of the inversion mesh (Section~\ref{sec:modelfile}); with
+the finite-difference solver any mesh works. The true model is filled in three
+passes, a later entry overwriting an earlier one, and a cell takes a value when
+its centre lies inside the entry:
+\begin{lstlisting}[language=matlabsimple]
+background = 100;                          % ohm-m
+layers = zeros(0,3);                       % [z_top z_bottom rho], none
+bodies = [-60000 -20000  2960 13552   10   % [y_left y_right z_top z_bottom rho]
+           20000  60000  2960 13552 1000
+           20000  60000 23599 40961   10
+          -60000 -20000 23599 40961 1000];
+guess_rho = 100;                           % guess model: half-space
+\end{lstlisting}
+The depths are cell edges of the 4-block mesh; with these defaults
+\code{True\_model\_4blk.dat} reproduces \code{DL\_model\_4\_blk.dat} cell by
+cell. Use \code{-Inf}/\code{Inf} to extend a body to the mesh edge.
+
+\paragraph{2. Sites and periods (\code{Create\_MT\_array\_data.m}).}
+The surrogate predicts the response at fixed sites and periods: the 64 sites
+$y=-126,\dots,126$~km every 4~km and the 32 training periods (0.042--1820~s).
+These are the defaults. Other sites need \cdata{interpolation\_required} =
+true; other periods are possible only with the finite-difference solver. Also
+set the modes (\code{modes} = \code{'TE'}, \code{'TM'} or \code{'TE+TM'}) and
+the error index of TE and TM data (default 1 and 2).
+
+\paragraph{3. Forward response and noise (\code{Fwd2DMT.m}).}
+The script adds \code{../Inversion\_Code/2D\_MT} to the path and computes the
+response with the finite-difference functions of the inversion
+(\code{ReadModel\_MT}, \code{Read\_Data\_MT}, \code{InterpolantMatrix\_TE/TM},
+\code{Forward\_MT\_Efficient}) and the constants of
+\code{../Inversion\_Code/GetDefaultParameters.m} (air layers, air resistivity).
+Noise is added after the response is computed:
+\[
+Z^{\mathrm{obs}} = Z\,10^{s} + \frac{\sigma}{\sqrt2}\,(n_1 + i\,n_2),\qquad
+\sigma = \frac{p}{100}\,\bigl|Z\,10^{s}\bigr|,\qquad n_1,n_2\sim N(0,1),
+\]
+where $p$ is \code{noise\_pct}, $s$ is the static shift ($\log_{10}$ factor) of
+the site and mode ($s=0$ without static shift). $\sigma$, the error written to
+the file, is the standard deviation of the complex value as a whole, the
+convention of the likelihood. \code{Fwd2DMT.m} prints the misfit of the noisy
+data against the noise-free response per \emph{complex} value, about 1; the nRMS
+of the inversion divides by the number of real values and is then about 0.71. Settings:
+
+\begin{center}
+\begin{tabular}{>{\ttfamily}llp{8.2cm}}
+\toprule
+\normalfont Setting & Default & Meaning\\
+\midrule
+model\_file & True\_model\_4blk.dat & Model to compute.\\
+array\_file & MT\_array.dat & Sites and periods.\\
+out\_prefix & DL\_4blk & Prefix of the output files.\\
+data\_modes & 'TE+TM' & Modes written: \code{'TE'}, \code{'TM'} or \code{'TE+TM'}; they must be in the array file.\\
+noise\_pct & 3 & Noise and error, \% of $|Z|$.\\
+add\_static & true & Also write a file with static shift.\\
+static\_sd & 0.25 & SD of $s$ ($\log_{10}$); 0.25 is a factor 1.8 on $Z$, 3.2 on $\rho_a$.\\
+seed & 1 & Random seed.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Output (prefix \code{out\_prefix}):
+\begin{itemize}[nosep]
+  \item \code{DL\_4blk\_pure.dat}: noise-free, errors \code{noise\_pct};
+  \item \code{DL\_4blk\_noise.dat}: with noise;
+  \item \code{DL\_4blk\_static\_noise.dat}: with static shift and noise;
+  \item \code{DL\_4blk\_info.mat}: settings, noise-free impedances, true
+        static shifts.
+\end{itemize}
+The error indices of the written modes are renumbered $1,\dots,N$.
+The script warns if the mesh extends less than two skin depths beyond the
+sites, and plots apparent-resistivity and phase sections and sounding curves.
+
+To invert the data, copy the guess model and one of the data files to the
+\code{Inversion\_Code} folder and set \cdata{model\_file} and \cdata{data\_mt} in
+\code{Bayesian\_Run.m}; use \cdata{static\_bayesian} = true for the file with
+static shift.
+
+% ============================================================================
+\section{Output}
+\label{sec:output}
+% ============================================================================
+
+\subsection{Screen and log file}
+
+After each step \code{print\_info} prints for every chain (and writes to
+\code{LogFile.dat}):
+\begin{itemize}[nosep]
+  \item chain, step, temperature, accepted proposals, iterations, and the
+        acceptance rate \code{AR} = accepted / iterations (one proposal per
+        iteration; a delayed-rejection retry belongs to the same iteration);
+  \item \code{FM}: the number of accept/reject decisions of the step (first
+        and delayed stage). Each decision on a new model needs one forward
+        calculation, so this is the number of surrogate calls (noise and
+        static-shift proposals are counted but need none); it is usually
+        larger than the number of iterations when delayed rejection is used;
+  \item the current nRMS and number of cells;
+  \item per move type: accepted / proposed (\%), proposals outside the prior
+        included (field \code{nproposed}), for birth, death, move,
+        resistivity, and noise and/or static shift when sampled;
+  \item first-stage and delayed-stage acceptance of moves and of resistivity
+        changes, per attempt;
+  \item the noise factors (hierarchical case).
+\end{itemize}
+The log file is opened anew at every start, so a restart overwrites the log
+of the previous run.
+
+\subsection{Chain files}
+
+\code{save\_chain} writes \code{MT\_TD\_Chain\_<ic>.mat} (three digits) for
+every chain after every 5th step and after the last step, and copies it to
+\code{folder\_name}. Each file is first written as \code{<name>.mat.tmp} and
+replaces the old file only when the save has succeeded, so an interrupted
+save leaves the previous file intact. Each file contains
+
+\begin{center}
+\begin{tabular}{>{\ttfamily}ll}
+\toprule
+\normalfont Variable & Content\\
+\midrule
+samples & $1\times$ (steps done) struct array, one element per step (below)\\
+CData & all parameters and the data errors\\
+M1, M2 & MT mesh structure; DC model (empty for MT)\\
+dobs & observed data\\
+swapCount & parallel-tempering swaps per step\\
+is & last step saved\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Fields of \code{samples(is)} ($N$ = \cdata{nsamples} rows, one per
+iteration, Section~\ref{sec:weights}), in alphabetical order:
+
+\begin{longtable}{>{\ttfamily}p{3.4cm}p{3.6cm}p{8.1cm}}
+\toprule
+\normalfont\textbf{Field} & \textbf{Size} & \textbf{Content}\\
+\midrule\endhead
+acceptance\_all & $11\times1$ & Acceptance (\%): 1 all; 2--7 birth, death, move, resistivity, noise, static; 8/9 move first/second stage; 10/11 resistivity first/second stage.\\
+acceptance\_count & $2\times6$ & Accepted (row 1) and rejected (row 2) decisions per move type.\\
+accepted & $N\times1$ & 1 if the proposal of the iteration was accepted (first or delayed stage); 0 if rejected, the row then repeats the previous model.\\
+delayed & $N\times1$ & 1 if accepted at the delayed-rejection stage.\\
+iterations & scalar & Iterations in this step ($= N$).\\
+like & $N\times1$ & Negative log-likelihood $\mathcal{L}$.\\
+misfit & $N\times1$ & nRMS.\\
+model & $N\times$ maxnodes $\times 3$ & Models (columns as in Section~\ref{sec:param}); rows beyond \code{ncells} are zero.\\
+ncells & $N\times1$ & Number of cells.\\
+nproposed & $1\times6$ & Proposals per move type in this step ($\sum$ = \code{iterations}).\\
+sigma & $N\times$ (subsets) & Noise factors (hierarchical case, else empty).\\
+static & $N\times$ sites $\times 2$ & Static shifts TE, TM (static case, else empty).\\
+step & $N\times1$ & Move type proposed at the iteration (1 birth, 2 death, 3 move, 4 resistivity, 5 noise, 6 static).\\
+temperature & scalar & Temperature of the chain in this step.\\
+\bottomrule
+\end{longtable}
+
+A model can be extracted with
+\begin{lstlisting}[language=matlabsimple]
+S = load('MT_TD_Chain_001.mat','samples');  s = S.samples(100);
+r = 5;  n = s.ncells(r);
+m = reshape(s.model(r,1:n,:), n, 3);   % [y(km) z log10(rho)]
+\end{lstlisting}
+
+Chain files of the older sampler stored only the accepted models (with a
+\code{weight} field, or without). They cannot be resumed: \code{initialise\_chain}
+stops with an error instead of overwriting them. \code{Processing\_code/P0\_process\_chains.m}
+still processes files that have weights, through the weights.
+
+% ============================================================================
+\section{Using the output}
+\label{sec:using}
+% ============================================================================
+
+\subsection{Posterior statistics}
+
+The stored rows of a chain are its iterations, so every statistic is a plain
+average over the rows after the burn-in, thinned by any interval chosen at
+processing time. Example for one chain at $T=1$:
+
+\begin{lstlisting}[language=matlabsimple]
+S = load('MT_TD_Chain_001.mat','samples');  smp = S.samples;
+burn_steps = 100;                       % discard the first 100 steps
+thin = 10;                              % keep every 10th iteration
+nc = vertcat(smp(burn_steps+1:end).ncells);   nc = nc(thin:thin:end);
+nr = vertcat(smp(burn_steps+1:end).misfit);   nr = nr(thin:thin:end);
+
+p_k  = accumarray(nc, 1, [50 1]) / numel(nc); % posterior of the number of cells
+nrms = mean(nr);                             % posterior mean nRMS
+acc  = mean(vertcat(smp.accepted));          % acceptance rate of the run
+\end{lstlisting}
+
+For resistivity images, map every kept row onto a regular grid (the same
+nearest-nucleus or interpolation rule as the forward calculation) and
+accumulate, per grid cell, a histogram of $\log_{10}\rho$. Mean, median,
+mode, standard deviation and credible intervals follow from these
+histograms. \code{Processing\_code/P0\_process\_chains.m} does this (settings
+\code{steps\_discard} and \code{thin}); \code{P1}, \code{P2} and \code{P4}
+plot the convergence, the maps and the distograms.
+
+Combine the cold chains only after checking that they reached the same misfit
+level and number of cells.
+
+\subsection{Responses of posterior models}
+
+\code{Processing\_code/P5\_compute\_model\_responses.m} picks \code{n\_models}
+models at random from the rows after the burn-in of every cold chain
+(\code{steps\_discard}, \code{seed}) and computes their responses with
+\code{fwd\_method} = \code{'FD'} (finite-difference solver on the inversion
+mesh), \code{'DL'} (the surrogate, as in the inversion; needs the Python
+environment) or \code{'both'}. It uses the \code{CData}, \code{M1} and
+\code{dobs} stored in the chain files, so the responses are computed exactly as
+in the run: the solver used by the run gives back the chain's nRMS. The output
+\code{P5\_model\_responses.mat} holds \code{Data\_pred} with, per method
+(\code{Data\_pred.FD}, \code{Data\_pred.DL}), the responses \code{MTdata},
+the responses with the sampled static shift \code{MTdata\_st} (if
+\cdata{static\_bayesian}) and their nRMS \code{rms\_check}, and per model the
+nuclei in km (\code{model}), the chain's nRMS (\code{rms}), the sampled static
+shift and noise factors, and the file, step and row it comes from. With
+\code{'both'} the script prints the relative difference between the surrogate
+and the finite-difference responses.
+
+\subsection{Checking a run}
+
+\begin{itemize}[nosep]
+  \item The nRMS of the cold chains should level off and the number of cells
+        should fluctuate around a stable value after the burn-in; all cold
+        chains should reach the same level. The expected nRMS level depends on
+        the error convention of the data: about 0.71 for data made with
+        \code{Fwd2DMT.m} or the supplied 4-block data (Section~\ref{sec:limitations}).
+  \item Acceptance rates of roughly 20--50\% for moves and resistivity
+        changes are a reasonable target; adjust \code{sigma\_loc\_*} and
+        \code{sigma\_rho}. Birth/death rates are usually lower.
+  \item With hot chains, swaps between cold and hot chains should occur
+        (\code{swapCount}).
+  \item A prior-only run (constant likelihood) should return uniform
+        histograms of position and resistivity and a uniform distribution of
+        the number of cells; this is a useful check after changing the code.
+  \item Compare the surrogate response of a few posterior models with the
+        finite-difference response (\code{P5} with \code{fwd\_method} =
+        \code{'both'}): the difference should be well below the data errors,
+        otherwise the surrogate error dominates the posterior.
+\end{itemize}
+
+% ============================================================================
+\section{The data set of the paper (\code{Data\_Upload})}
+\label{sec:dataset}
+% ============================================================================
+
+\code{Data\_Upload} holds the data, results and figure scripts of the paper:
+\code{Synthetic} (4-block model, Figures 9--18) and \code{COPROD2} (field data,
+Figures 19--21). The input files are described in Section~\ref{sec:supplied}.
+
+\subsection{Inversion results}
+
+\begin{center}
+\begin{tabular}{l>{\ttfamily}llll}
+\toprule
+Run & \normalfont File (\code{.mat}) & Data & Static shift & Solver\\
+ & & & sampled & \\
+\midrule
+\multicolumn{5}{l}{\code{Data\_Upload/Synthetic}}\\
+1 & No\_Static\_DL/processed\_data\_DL & noise & no & EFDO\\
+2 & No\_Static\_FD/processed\_data\_FD & noise & no & FD\\
+3 & Data\_No\_SS\_Inv\_Yes\_SS/processed\_NS\_SY & noise & yes & EFDO\\
+4 & Data\_SS\_Inv\_No\_SS/processed\_YS\_SN & noise + static & no & EFDO\\
+5 & Data\_SS\_Inv\_Yes\_SS/processed\_YS\_SY & noise + static & yes & EFDO\\
+\midrule
+\multicolumn{5}{l}{\code{Data\_Upload/COPROD2}}\\
+-- & processed\_data\_org & original & yes & EFDO\\
+-- & processed\_data\_cor & static corrected & no & EFDO\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The EFDO runs have 3 cold chains ($T=1$), and 2 hot chains when static shift is
+sampled; the FD run has 7 cold and 2 hot chains. The main variables are:
+\begin{itemize}[nosep]
+  \item \code{models\{s\}} in the files above: maps ($y\times z$) of
+        $\log_{10}\rho$; $s=1$ mean, 2 median, 3 mode, 4 standard deviation;
+  \item \code{dist\_processed} (15000 $\times$ site $\times$ TE/TM) in
+        \code{dist\_processed.mat}: sampled static shifts, $\log_{10}$ of the
+        factor on the impedance;
+  \item \code{rho} and \code{posterior\_rho} in \code{vertical\_PDF\_Sy.mat}:
+        samples of $\log_{10}\rho$ of Run~1 against depth at $y=-40$ and
+        $+40$~km, and their probability density;
+  \item \code{Data\_pred.MTdata} (20 $\times$ site $\times$ TE/TM $\times$
+        period) in \code{Fwd\_Response.mat}: FD responses of posterior models;
+  \item \code{CData} in the result files: all settings of the run (prior
+        bounds, temperatures, number of steps, file names).
+\end{itemize}
+
+\subsection{Settings of the runs}
+\label{sec:papersettings}
+
+The values below are read from \code{CData} of each result file. They differ
+from the defaults of \code{GetDefaultParameters.m}. Every run used
+\code{kernel} = 0, \code{mapping\_method} = \code{'interp'}, \code{resmin},
+\code{resmax} = $10^{-1}$, $10^{5}$~$\Omega$m and \code{nsamples} = 2000.
+
+\begin{center}
+\small
+\begin{tabular}{llllll}
+\toprule
+Run & \code{temperature} & \code{nsteps} & \code{minnodes}, & \code{min\_y}, \code{max\_y} & \code{max\_z}\\
+ & & & \code{maxnodes} & (km) & (km)\\
+\midrule
+1 & \code{[1 1 1]} & 250 & 10, 100 & $\pm130$ & 70\\
+2 (FD) & seven 1, 3.16, 10 & 500 & 10, 100 & $\pm140$ & 80\\
+3 & \code{[1 1 1 5 10]} & 250 & 10, 75 & $\pm140$ & 70\\
+4 & \code{[1 1 1]} & 250 & 10, 75 & $\pm140$ & 70\\
+5 & \code{[1 1 1 5 10]} & 250 & 10, 75 & $\pm140$ & 70\\
+COPROD2, original & \code{[1 1 1 5 10]} & 250 & 10, 75 & $\pm140$ & 70\\
+COPROD2, corrected & \code{[1 1 1]} & 250 & 10, 100 & $\pm130$ & 70\\
+\midrule
+Default & \code{[1]} & 300 & 5, 50 & $\pm140$ & 150\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+In \code{GetDefaultParameters.m} the positions and depths are given in metres.
+The default \code{kernel} is 1 and the default \code{nsamples} 100. Static-shift
+sampling used \code{min\_st}, \code{max\_st} = $-2$, 2, as in the defaults. The
+initial model was \code{DL\_model\_revised.dat} for the synthetic EFDO runs,
+\code{DL\_model.dat} for the FD run and \code{DL\_model\_revised\_500.dat} for
+COPROD2, whose runs also used
+\cdata{interpolation\_required} = true.
+
+\paragraph{Code version.} These results were produced with an earlier version of
+the code. The code in \code{Inversion\_Code} has been modified since (among
+others the sampler and what is stored per iteration,
+Section~\ref{sec:weights}), so run lengths are not directly comparable and a new
+run is not expected to reproduce the results exactly.
+
+\subsection{Reproducing the figures}
+
+Start MATLAB in \code{Data\_Upload/Synthetic} (Figures 9 to 18) or
+\code{Data\_Upload/COPROD2} (Figures 19 to 21) and run the script, for example
+\code{Figure\_9}. The image is written to the same folder and \textbf{replaces
+the supplied one}. The exception is \code{Figure\_10.m}, which writes
+\code{4blk\_models\_S2.jpg}.
+
+\begin{longtable}{l>{\raggedright\arraybackslash}p{6.6cm}>{\raggedright\arraybackslash\ttfamily\small}p{7.0cm}}
+\toprule
+\textbf{Figure} & \textbf{Shows} & \normalfont\textbf{Files read}\\
+\midrule\endhead
+9 & Mean, median, mode and SD of the DLS and FD inversions (Runs 1 and 2); ModEM model & No\_Static\_DL/\allowbreak processed\_data\_DL.mat, No\_Static\_FD/\allowbreak processed\_data\_FD.mat, Model\_MT\_059.dat\\
+10 & The results of Figure 9 along two horizontal profiles, with the true model & as Figure 9, and DL\_model\_4\_blk.dat\\
+11 & Marginal posterior distribution with depth at $y=-40$ and $+40$~km (DLS), with the true and ModEM models & No\_Static\_DL/\allowbreak vertical\_PDF\_Sy.mat, Model\_MT\_059.dat, DL\_model\_4\_blk.dat\\
+12 & Joint distribution of the number of Voronoi cells and nRMS, DLS and FD & No\_Static\_DL/\allowbreak processed\_models.mat, No\_Static\_FD/\allowbreak processed\_models.mat\\
+13 & Observed and predicted sounding curves at 4 sites & 4\_block\_data\_Z\_64\_\allowbreak stat.dat, No\_Static\_FD/\allowbreak Fwd\_Response.mat, MT\_Data\_Model\_059.dat\\
+14 & Mean, median, mode and SD of the three static-shift tests: a--d Run 3, e--h Run 4, i--l Run 5 & Data\_No\_SS\_Inv\_Yes\_SS/\allowbreak processed\_NS\_SY.mat, Data\_SS\_Inv\_No\_SS/\allowbreak processed\_YS\_SN.mat, Data\_SS\_Inv\_Yes\_SS/\allowbreak processed\_YS\_SY.mat\\
+15, 16 & Site-wise static-shift factors of Run 3; histograms and posterior distribution & Data\_No\_SS\_Inv\_Yes\_SS/\allowbreak dist\_processed.mat\\
+17, 18 & Site-wise static-shift factors of Run 5, with the true factors; histograms and posterior distribution & Data\_SS\_Inv\_Yes\_SS/\allowbreak dist\_processed.mat, DL\_model\_4\_blk.mat\\
+19 & COPROD2 inversions of the original and the static-corrected data; ModEM model & processed\_data\_org.mat, processed\_data\_cor.mat, C\_NLCG\_059.rho, site\_names.mat\\
+20, 21 & Site-wise static-shift factors for COPROD2; histograms and posterior distribution & dist\_processed.mat, factors\_computed.mat, site\_names.mat\\
+\bottomrule
+\end{longtable}
+
+Notes:
+\begin{itemize}[nosep]
+  \item Figure 12 needs \code{processed\_models.mat} of both runs. If these files
+        are not in your copy, \code{Figure\_12.m} stops with a file-not-found
+        error. Figure 11 reads the one of Run~1 only when
+        \code{vertical\_PDF\_Sy.mat} is absent.
+  \item \code{Read\_Data\_MT.m}, \code{ReadModel.m}, \code{tight\_subplot.m} and
+        \code{slanCM.m} (with \code{slanCM\_Data.mat}) are helper functions of
+        the figure scripts.
+\end{itemize}
+
+% ============================================================================
+\section{Known limitations}
+\label{sec:limitations}
+% ============================================================================
+
+\begin{itemize}
+  \item \textbf{Error convention for impedances.} For complex data the
+        likelihood assumes that each error is the standard deviation of the
+        complex value as a whole, while nRMS divides by the number of real
+        values. If the errors are standard deviations of the real and
+        imaginary parts separately, the likelihood is twice too sharp and the
+        posterior too narrow. For the supplied 4-block data the response of the
+        true model gives nRMS 0.69, which confirms the convention of the code.
+        For field data, cold chains settling near 1 can mean per-part errors
+        (the likelihood then needs a factor 1/2), but also a model that cannot
+        fit the data to the noise or an inaccurate surrogate.
+  \item \textbf{Surrogate geometry.} EFDO works only for its training layout:
+        32 periods, 64 sites at 4~km spacing, and the depth grid of the
+        training set. The 32 mesh depth cells are stretched to the 64 network
+        inputs by repeating each cell; this must match how the training
+        models were discretised. Periods are not checked.
+  \item \textbf{Surrogate error} is not included in the likelihood; the
+        posterior treats the network response as exact.
+  \item \textbf{Fixed corner points} in \code{mapping\_method = 'interp'} pull
+        the model edges towards 100~$\Omega$m; this information is not part of
+        the prior. \code{'vornoni'} avoids it.
+  \item \textbf{Prior deeper than the grid.} The default \cdata{max\_z}
+        (150~km) is deeper than the surrogate grid (85~km); nuclei below the
+        grid only affect the model through the mapping of the deepest cells.
+  \item \textbf{Static shift on impedances} multiplies the impedance by
+        $10^{s}$, i.e.\ $\rho_a$ by $10^{2s}$; take this into account when
+        setting \code{min\_st}, \code{max\_st}.
+  \item \textbf{DC and MT\_DC} inversion is not functional: the DC reading
+        and forward functions are not part of this code.
+  \item \textbf{Topography} is not modelled (flat surface at $z=0$).
+  \item \textbf{Mesh file type} \code{LOG10} is not converted (use
+        \code{LINEAR}).
+  \item \textbf{Chain files are saved every 5th step}; after a crash up to
+        four steps per chain are lost. Each save rewrites the whole history,
+        so saves take longer as the run grows.
+  \item \textbf{Storage}: every iteration is stored, about
+        $8\times3\times$\cdata{maxnodes} bytes per iteration and chain
+        (1.2\,kB for 50 cells), and \code{results\_all} holds all steps of all
+        chains in memory during the run.
+  \item \textbf{Log file} is overwritten when a run is restarted.
+  \item \textbf{Chains run one after the other}, not in parallel.
+\end{itemize}
+
+% ============================================================================
+\section{Citation}
+% ============================================================================
+
+If you use this code or data, please cite the associated manuscript:
+\begin{lstlisting}
+[Authors].
+[Paper title].
+[Journal], [Year]. DOI: [DOI]
+\end{lstlisting}
+
+\end{document}
