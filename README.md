@@ -271,7 +271,8 @@ The EFDO runs have 3 cold chains (T = 1), and 2 hot chains when static shift is 
 If you use this code or data, please cite the associated manuscript:
 
 ```text
-Authors:Koustav Ghosal, Arun Singh, Amit Bajpai, Sanjit K Pal, Shalivahan Srivastava.
-Paper title:Transdimensional Bayesian inversion of 2D Magnetotelluric data with Static Shift using Deep Learning based surrogate modeling.
-Journal: Geophysics, Year:2027.
+Authors:Koustav Ghosal, Arun Singh, Amit Bajpai, Sanjit K Pal, Shalivahan Srivastava,
+Paper title:Transdimensional Bayesian inversion of 2D Magnetotelluric data with Static Shift using Deep Learning based surrogate modeling,
+Journal: Geophysics, 
+Year:2027.
 ```
