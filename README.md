@@ -38,8 +38,6 @@ This code removes that bottleneck by replacing the FD forward solver with a deep
 │   └── example input files
 ├── create_data_model/           # Build true/guess models, site layout, synthetic data
 ├── Processing_code/             # Chain processing, plots, responses of posterior models
-├── Manual/
-│   └── TransD2D_User_Manual.pdf # Method, parameters, file formats, output, processing
 ├── Data_Upload/                 # Data, results and figure scripts of the paper
 │   ├── Synthetic/               # Figures 9 to 18
 │   └── COPROD2/                 # Figures 19 to 21
