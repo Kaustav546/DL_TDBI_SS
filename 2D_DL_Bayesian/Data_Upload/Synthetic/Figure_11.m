@@ -125,16 +125,18 @@ for j = 1:2
     end
 
     % Plot the models
-    plotModel1D(z_modem(1:end-1), log10(rho_true{j}), '-k', 1.5)
-    plotModel1D(z_modem(1:end-1), log10(rho_modem{j}), '-.k', 1.5)
+    hTrue = plotModel1D(z_modem(1:end-1), log10(rho_true{j}), '-k', 1.5);
     % stairs(log10(rho_true{j}),z_modem(1:end-1),'-k','linewidth',1.5)
     % stairs(log10(rho_modem{j}),z_modem(1:end-1),'-r','linewidth',1.5)
-    plotModel1D(z(1:end-1), pmean, ':k', 1.5)
-    plotModel1D(z(1:end-1), p5, '--k', 1.5)
-    plotModel1D(z(1:end-1), p95, '--k', 1.5)
+    hMean = plotModel1D(z(1:end-1), pmean, ':k', 1.5);
+    hP595 = plotModel1D(z(1:end-1), p5, '--k', 1.5);
+    plotModel1D(z(1:end-1), p95, '--k', 1.5);
 
-    plotModel1D(z(1:end-1), pmedian, ':r', 1.5)
-    plotModel1D(z(1:end-1), pmode, '--r', 1.5)
+    hMedian = plotModel1D(z(1:end-1), pmedian, ':r', 1.5);
+    hMode = plotModel1D(z(1:end-1), pmode, '--r', 1.5);
+
+    % ModEM: solid magenta and thicker, drawn last so no curve hides it
+    hModEM = plotModel1D(z_modem(1:end-1), log10(rho_modem{j}), '-m', 2.5);
 
     % stairs(pmean,z(1:end-1),'-c','linewidth',1.5)
     % stairs(p5,z(1:end-1),'--c','linewidth',1.5)
@@ -146,7 +148,8 @@ for j = 1:2
     plot([-1 -0.2],[23.599 23.599],'-k','LineWidth',1.5);
     plot([-1 -0.2],[40.961 40.961],'-k','LineWidth',1.5); clear hh
     
-    hh = legend('','True','ModEM','Mean','p5/95','','Median','Mode','','','');
+    hh = legend([hTrue hModEM hMean hP595 hMedian hMode], ...
+        {'True','ModEM','Mean','p5/95','Median','Mode'});
     legend box off
     hh.NumColumns = 2;
     hh.Position = [0.65 0.04 0.2 0.05];
@@ -198,7 +201,7 @@ print(f,'Figure_11','-djpeg',['-r',num2str(600)]) %save file
 
 
 
-function [] = plotModel1D(z, r, strng1, linwidth)% plotModel1D(b,l,x)
+function h = plotModel1D(z, r, strng1, linwidth)% plotModel1D(b,l,x)
 for i=1:length(r)
     k = 2*i-1;
     rr(k) = r(i);
@@ -211,5 +214,5 @@ for i=1:length(z)-1
 end
 zz(k+2) = z(end);
 zz(k+3) = 2*z(end);
-plot(rr,zz,strng1,'linewidth',linwidth);
+h = plot(rr,zz,strng1,'linewidth',linwidth);
 end
